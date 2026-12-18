@@ -50,4 +50,6 @@ public class RegisterUserRequest {
     private String bio;
 
     private String avatarUrl;
+
+    private String verificationDocuments;
 }
