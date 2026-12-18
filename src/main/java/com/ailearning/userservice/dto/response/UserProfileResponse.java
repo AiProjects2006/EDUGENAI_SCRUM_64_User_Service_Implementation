@@ -31,6 +31,7 @@ public class UserProfileResponse {
     private String portfolioUrl;
     private String bio;
     private String avatarUrl;
+    private String verificationDocuments;
     private LocalDateTime createdAt;
 }
 

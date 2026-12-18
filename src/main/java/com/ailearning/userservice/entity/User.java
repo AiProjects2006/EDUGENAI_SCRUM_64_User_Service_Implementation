@@ -90,6 +90,9 @@ public class User {
     @Column(name = "avatar_url", columnDefinition = "LONGTEXT")
     private String avatarUrl;
 
+    @Column(name = "verification_documents", columnDefinition = "LONGTEXT")
+    private String verificationDocuments;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 

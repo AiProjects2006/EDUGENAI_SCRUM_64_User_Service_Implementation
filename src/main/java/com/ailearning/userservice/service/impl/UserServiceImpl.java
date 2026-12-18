@@ -22,9 +22,11 @@ import com.ailearning.userservice.service.KeycloakAdminService;
 import com.ailearning.userservice.service.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestTemplate;
 
 import java.util.List;
 import java.util.Map;
@@ -40,13 +42,17 @@ public class UserServiceImpl implements UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final KeycloakAdminService keycloakAdminService;
+    private final String settingsServiceUrl;
+    private final RestTemplate restTemplate = new RestTemplate();
 
     public UserServiceImpl(UserRepository userRepository,
                            PasswordEncoder passwordEncoder,
-                           KeycloakAdminService keycloakAdminService) {
+                           KeycloakAdminService keycloakAdminService,
+                           @Value("${settings.service.url:http://localhost:8089}") String settingsServiceUrl) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.keycloakAdminService = keycloakAdminService;
+        this.settingsServiceUrl = settingsServiceUrl;
     }
 
     @Override
@@ -81,9 +87,13 @@ public class UserServiceImpl implements UserService {
                 .portfolioUrl(request.getPortfolioUrl())
                 .bio(request.getBio())
                 .avatarUrl(request.getAvatarUrl())
+                .verificationDocuments(request.getVerificationDocuments())
                 .build();
 
         user = userRepository.save(user);
+
+        // Initialize default user settings in Settings Service per architecture diagram (User Service -> Settings Service)
+        initializeDefaultSettingsForUser(user);
 
         boolean kcSynced = false;
         String accessToken = null;
@@ -165,6 +175,33 @@ public class UserServiceImpl implements UserService {
         if (request.getContactNumber() != null) {
             user.setContactNumber(request.getContactNumber());
         }
+        if (request.getRole() != null) {
+            user.setRole(request.getRole());
+        }
+        if (request.getAccountStatus() != null) {
+            user.setAccountStatus(request.getAccountStatus());
+        }
+        if (request.getPreferredSubjects() != null) {
+            user.setPreferredSubjects(request.getPreferredSubjects().trim());
+        }
+        String newRawPassword = null;
+        if (request.getPassword() != null && !request.getPassword().isBlank()) {
+            if (request.getCurrentPassword() != null && !request.getCurrentPassword().isBlank()) {
+                boolean currentMatches = false;
+                try {
+                    currentMatches = passwordEncoder.matches(request.getCurrentPassword(), user.getPassword());
+                } catch (Exception ignored) {
+                }
+                if (!currentMatches && user.getPassword().equals(request.getCurrentPassword())) {
+                    currentMatches = true;
+                }
+                if (!currentMatches) {
+                    throw new InvalidCredentialsException("Current password is incorrect.");
+                }
+            }
+            newRawPassword = request.getPassword();
+            user.setPassword(passwordEncoder.encode(newRawPassword));
+        }
         if (request.getAvatarUrl() != null) {
             user.setAvatarUrl(request.getAvatarUrl());
         }
@@ -177,11 +214,24 @@ public class UserServiceImpl implements UserService {
         if (request.getSkills() != null) {
             user.setSkills(request.getSkills());
         }
+        if (request.getExperienceYears() != null) {
+            user.setExperienceYears(request.getExperienceYears());
+        }
+        if (request.getPortfolioUrl() != null) {
+            user.setPortfolioUrl(request.getPortfolioUrl());
+        }
+        if (request.getVerificationDocuments() != null) {
+            user.setVerificationDocuments(request.getVerificationDocuments());
+        }
 
         user = userRepository.save(user);
 
         try {
-            keycloakAdminService.provisionOrUpdateUser(user, null);
+            keycloakAdminService.provisionOrUpdateUser(user, newRawPassword);
+            if (request.getAccountStatus() != null) {
+                boolean enable = request.getAccountStatus() == UserStatus.ACTIVE;
+                keycloakAdminService.setKeycloakUserEnabled(user.getKeycloakUserId(), user.getUsername(), user.getEmail(), enable);
+            }
         } catch (Exception ex) {
             log.warn("Keycloak user update note: {}", ex.getMessage());
         }
@@ -377,6 +427,9 @@ public class UserServiceImpl implements UserService {
                     .contactNumber("0770000000")
                     .build();
             user = userRepository.save(user);
+
+        // Initialize default user settings in Settings Service per architecture diagram (User Service -> Settings Service)
+        initializeDefaultSettingsForUser(user);
         }
 
         return LoginResponse.builder()
@@ -442,7 +495,22 @@ public class UserServiceImpl implements UserService {
                 .portfolioUrl(user.getPortfolioUrl())
                 .bio(user.getBio())
                 .avatarUrl(user.getAvatarUrl())
+                .verificationDocuments(user.getVerificationDocuments())
                 .createdAt(user.getCreatedAt())
                 .build();
+    }
+
+    private void initializeDefaultSettingsForUser(User user) {
+        if (user == null || user.getId() == null || settingsServiceUrl == null || settingsServiceUrl.isBlank()) {
+            return;
+        }
+        try {
+            String path = user.getRole() == Role.CONTENT_CREATOR
+                    ? "/api/settings/creator/" + user.getId()
+                    : "/api/settings/user/" + user.getId();
+            restTemplate.getForEntity(settingsServiceUrl + path, Map.class);
+        } catch (Exception ex) {
+            log.debug("Settings Service initialization skipped for user {}: {}", user.getId(), ex.getMessage());
+        }
     }
 }
